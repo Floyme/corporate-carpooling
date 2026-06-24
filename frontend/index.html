@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Corporate Carpooling</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="stylesheet" href="/static/styles.css?v=final">
+</head>
+<body>
+  <div id="app" class="container py-4">
+    <header class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+      <div>
+        <h1 class="h3 mb-1">Corporate Carpooling</h1>
+        <div class="text-muted">Совместные поездки сотрудников в офис</div>
+      </div>
+      <div v-if="me" class="text-end">
+        <div><strong>{{ me.full_name }}</strong></div>
+        <div class="small text-muted">{{ me.email }} · бонусы: {{ me.bonus_points }}</div>
+        <button class="btn btn-sm btn-outline-secondary mt-1" @click="logout">Выйти</button>
+      </div>
+    </header>
+
+    <div v-if="alert.message" class="alert" :class="alert.type" role="alert">{{ alert.message }}</div>
+
+    <section v-if="!me" class="row justify-content-center">
+      <div class="col-lg-7">
+        <div class="card shadow-sm">
+          <div class="card-body">
+            <div class="btn-group mb-3" role="group" aria-label="Вход или регистрация">
+              <button type="button" class="btn" :class="authMode === 'login' ? 'btn-primary' : 'btn-outline-primary'" @click="authMode = 'login'">Вход</button>
+              <button type="button" class="btn" :class="authMode === 'register' ? 'btn-primary' : 'btn-outline-primary'" @click="authMode = 'register'">Регистрация</button>
+            </div>
+
+            <form v-if="authMode === 'login'" @submit.prevent="login">
+              <h2 class="h5">Вход</h2>
+              <label class="form-label mt-2">Email или логин</label>
+              <input v-model="loginForm.identifier" class="form-control" required>
+              <label class="form-label mt-3">Пароль</label>
+              <input v-model="loginForm.password" type="password" class="form-control" required>
+              <button class="btn btn-primary mt-3" type="submit">Войти</button>
+            </form>
+
+            <form v-else @submit.prevent="register">
+              <h2 class="h5">Регистрация</h2>
+              <label class="form-label mt-2">ФИО</label>
+              <input v-model="registerForm.full_name" class="form-control" required>
+              <label class="form-label mt-3">Логин</label>
+              <input v-model="registerForm.username" class="form-control" minlength="3" maxlength="50" required>
+              <label class="form-label mt-3">Email</label>
+              <input v-model="registerForm.email" type="email" class="form-control" required>
+              <label class="form-label mt-3">Пароль</label>
+              <input v-model="registerForm.password" type="password" minlength="4" class="form-control" required>
+              <button class="btn btn-success mt-3" type="submit">Создать аккаунт</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <main v-if="me">
+      <div class="card shadow-sm mb-3 role-card">
+        <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+          <div>
+            <h2 class="h5 mb-1">Режим работы</h2>
+            <div class="text-muted small">Водитель создаёт поездки и обрабатывает заявки, пассажир ищет поездки и выбирает точку посадки.</div>
+            <div v-if="!canSwitchRole" class="small text-warning mt-1">Пока есть активная поездка или ожидающая заявка, переключение режима заблокировано.</div>
+          </div>
+          <div class="btn-group" role="group" aria-label="Выбор режима">
+            <button type="button" class="btn" :class="role === 'driver' ? 'btn-primary' : 'btn-outline-primary'" :disabled="!canSwitchRole && role !== 'driver'" @click="setRole('driver')">🚗 Водитель</button>
+            <button type="button" class="btn" :class="role === 'passenger' ? 'btn-primary' : 'btn-outline-primary'" :disabled="!canSwitchRole && role !== 'passenger'" @click="setRole('passenger')">🧍 Пассажир</button>
+          </div>
+        </div>
+      </div>
+
+      <ul class="nav nav-pills mb-3">
+        <li v-if="role === 'passenger'" class="nav-item"><button class="nav-link" :class="{active: tab==='map'}" @click="tab='map'; refreshAfterTab()">Карта и поездки</button></li>
+        <li v-if="role === 'driver'" class="nav-item"><button class="nav-link" :class="{active: tab==='create'}" @click="tab='create'; refreshAfterTab()">Текущая поездка</button></li>
+        <li v-if="role === 'driver'" class="nav-item"><button class="nav-link" :class="{active: tab==='driver'}" @click="tab='driver'; refreshAfterTab()">История поездок</button></li>
+        <li v-if="role === 'passenger'" class="nav-item"><button class="nav-link" :class="{active: tab==='passenger'}" @click="tab='passenger'; refreshAfterTab()">История поездок</button></li>
+      </ul>
+
+      <div class="row g-4">
+        <div class="col-lg-7">
+          <div class="card shadow-sm mb-3">
+            <div class="card-body">
+              <div id="map" class="map-box"></div>
+              <div class="d-flex flex-wrap gap-2 align-items-center mt-2">
+                <div class="small text-muted me-auto">На карте отображаются офисы, старты поездок, точки посадки и маршрут.</div>
+                <label class="small text-muted">Скорость движения</label>
+                <select v-model.number="simulationSpeed" class="form-select form-select-sm speed-select">
+                  <option :value="1">1×</option>
+                  <option :value="3">3×</option>
+                  <option :value="6">6×</option>
+                  <option :value="10">10×</option>
+                </select>
+                <button v-if="simulation.running" class="btn btn-sm btn-outline-danger" @click="stopSimulation">Остановить</button>
+              </div>
+              <div v-if="simulation.progress" class="small mt-2" :class="simulation.running ? 'text-primary' : 'text-success'">{{ simulation.progress }}</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="col-lg-5">
+          <section v-if="role === 'passenger' && tab==='map'">
+            <div v-if="activePassengerRequests.length" class="card shadow-sm mb-3">
+              <div class="card-body">
+                <h2 class="h5">Текущая поездка</h2>
+                <article v-for="req in activePassengerRequests" :key="req.id" class="border rounded p-2 mb-2">
+                  <div class="d-flex justify-content-between gap-2">
+                    <strong>{{ req.trip.office.name }}</strong>
+                    <span class="badge" :class="passengerRequestBadgeClass(req)">{{ passengerRequestText(req) }}</span>
+                  </div>
+                  <div class="small text-muted">Водитель: {{ req.trip.driver.full_name }} · выезд: {{ formatDate(req.trip.departure_time) }}</div>
+                  <div class="small">Маршрут: ≈ {{ req.trip.distance_km }} км, {{ req.trip.estimated_minutes }} мин. · свободно {{ freeSeatsText(req.trip) }}</div>
+                  <div class="small">Пассажиров: {{ occupancyText(req.trip) }}</div>
+                  <div class="small" v-if="approvedRequests(req.trip).length">Попутчики: {{ approvedRequests(req.trip).map(r => r.passenger.full_name).join(', ') }}</div>
+                  <div class="d-flex flex-wrap gap-2 mt-2">
+                    <button class="btn btn-sm btn-outline-secondary" @click="showPassengerRequestRoute(req)">Показать маршрут</button>
+                    <button v-if="canCancelRequest(req)" class="btn btn-sm btn-outline-danger" @click="cancelRideRequest(req.id)">Отменить заявку</button>
+                    <button v-if="req.status === 'approved' && req.trip.status === 'started'" class="btn btn-sm btn-outline-primary" @click="startTripSimulation(req.trip)">Смотреть движение</button>
+                  </div>
+                </article>
+              </div>
+            </div>
+            <div v-else class="card shadow-sm mb-3">
+              <div class="card-body">
+                <h2 class="h5">Поиск поездок</h2>
+                <label class="form-label">Где вас забрать</label>
+                <input :value="requestForm.pickup_address" class="form-control" placeholder="Выберите точку посадки на карте" readonly>
+                <div class="form-text">Кликните точку посадки на карте, после этого будут показаны подходящие поездки.</div>
+                <label class="form-label mt-3">Офис</label>
+                <select v-model.number="filters.office_id" class="form-select" @change="refreshPassengerTrips">
+                  <option :value="0">Все офисы</option>
+                  <option v-for="office in offices" :key="office.id" :value="office.id">{{ office.name }}</option>
+                </select>
+                <div class="d-flex flex-wrap gap-2 mt-3">
+                  <button class="btn btn-outline-primary" @click="refreshPassengerTrips">Обновить</button>
+                  <button class="btn btn-outline-secondary" type="button" @click="clearPassengerPickup">Очистить точку</button>
+                </div>
+              </div>
+            </div>
+            <template v-if="!activePassengerRequests.length">
+              <div v-if="!hasPickupPoint()" class="alert alert-light border">Выберите точку посадки на карте.</div>
+              <div v-else-if="tripPreviewLoading" class="alert alert-light border">Проверяю маршруты и ограничения...</div>
+              <div v-else-if="visibleTrips.length === 0" class="alert alert-light border">Подходящих поездок пока нет. Возможные причины: нет свободных мест, точка посадки слишком далеко или сильно увеличивает маршрут.</div>
+              <article v-for="trip in visibleTrips" :key="trip.id" class="card shadow-sm mb-3">
+                <div class="card-body">
+                  <div class="d-flex justify-content-between gap-2">
+                    <h3 class="h6 mb-1">{{ trip.office.name }}</h3>
+                    <span class="badge text-bg-success">свободно {{ freeSeatsText(trip) }}</span>
+                  </div>
+                  <p class="mb-1"><strong>Водитель:</strong> {{ trip.driver.full_name }}</p>
+                  <p class="mb-1"><strong>Откуда:</strong> {{ trip.origin_address }}</p>
+                  <p class="mb-1"><strong>Выезд:</strong> {{ formatDate(trip.departure_time) }}</p>
+                  <p class="mb-1"><strong>Базовый маршрут:</strong> ≈ {{ trip.distance_km }} км, {{ trip.estimated_minutes }} мин.</p>
+                  <div v-if="tripPreviews[trip.id]" class="alert alert-light border py-2 mb-2 small">
+                    <div><strong>С вашей посадкой:</strong> ≈ {{ tripPreviews[trip.id].totalDistance }} км, {{ tripPreviews[trip.id].totalMinutes }} мин.</div>
+                    <div><strong>Доп. время:</strong> +{{ tripPreviews[trip.id].extraMinutes }} мин.</div>
+                    <div><strong>Водитель будет у точки:</strong> примерно через {{ tripPreviews[trip.id].pickupEta }} мин. после старта</div>
+                  </div>
+                  <p v-if="approvedRequests(trip).length" class="mb-2 small text-muted">Уже едут: {{ approvedRequests(trip).map(r => r.passenger.full_name).join(', ') }}</p>
+                  <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <button class="btn btn-sm btn-outline-secondary" @click="showTripRoute(trip)">Показать маршрут</button>
+                    <button v-if="!myRequestForTrip(trip.id) && canJoinTrip(trip)" class="btn btn-sm btn-primary" @click="sendRideRequestForTrip(trip)">Присоединиться</button>
+                    <template v-else-if="myRequestForTrip(trip.id)">
+                      <button class="btn btn-sm" :class="requestButtonClass(myRequestForTrip(trip.id).status)" disabled>{{ requestButtonText(myRequestForTrip(trip.id).status) }}</button>
+                      <button v-if="canCancelRequest(myRequestForTrip(trip.id))" class="btn btn-sm btn-outline-danger" @click="cancelRideRequest(myRequestForTrip(trip.id).id)">Отменить</button>
+                    </template>
+                    <span v-else-if="isOwnTrip(trip)" class="small text-muted">Это твоя поездка</span>
+                  </div>
+                </div>
+              </article>
+            </template>
+          </section>
+
+          <section v-if="role === 'driver' && tab==='create'" class="card shadow-sm">
+            <div class="card-body">
+              <h2 class="h5">Текущая поездка</h2>
+              <p class="small text-muted" v-if="activeDriverTrips.length === 0">Выберите точку отправления на карте и создайте поездку.</p>
+              <div v-if="activeDriverTrips.length > 0" class="alert alert-light border">У тебя уже есть активная поездка. Сначала заверши или закрой её, потом можно создать новую.</div>
+              <form v-if="activeDriverTrips.length === 0" @submit.prevent="createTrip">
+                <label class="form-label">Офис назначения</label>
+                <select v-model.number="tripForm.office_id" class="form-select" required @change="focusOffice(tripForm.office_id)">
+                  <option disabled :value="0">Выбери офис</option>
+                  <option v-for="office in offices" :key="office.id" :value="office.id">{{ office.name }}</option>
+                </select>
+                <label class="form-label mt-3">Место отправления</label>
+                <input v-model="tripForm.origin_address" class="form-control" placeholder="Выберите точку отправления на карте" readonly required>
+                <div class="form-text">Кликните на карту, чтобы выбрать точку отправления.</div>
+                <label class="form-label mt-3">Когда выезд</label>
+                <div class="row g-2 align-items-end">
+                  <div class="col-5">
+                    <select v-model="tripForm.departure_day" class="form-select" @change="syncDepartureDateTime">
+                      <option value="today">Сегодня</option>
+                      <option value="tomorrow">Завтра</option>
+                    </select>
+                  </div>
+                  <div class="col-7"><input v-model="tripForm.departure_time_only" type="time" class="form-control" required @change="syncDepartureDateTime"></div>
+                </div>
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                  <button class="btn btn-sm btn-outline-secondary" type="button" @click="quickDeparture(15)">через 15 мин</button>
+                  <button class="btn btn-sm btn-outline-secondary" type="button" @click="quickDeparture(30)">через 30 мин</button>
+                  <button class="btn btn-sm btn-outline-secondary" type="button" @click="quickDeparture(60)">через 1 час</button>
+                </div>
+                <label class="form-label mt-3">Свободных мест</label>
+                <input v-model.number="tripForm.total_seats" type="number" min="1" max="6" class="form-control" required>
+                <button class="btn btn-primary mt-3" type="submit">Создать</button>
+              </form>
+              <hr>
+              <h3 class="h6">Мои текущие поездки</h3>
+              <div v-if="activeDriverTrips.length === 0" class="small text-muted">Активных поездок пока нет.</div>
+              <article v-for="trip in activeDriverTrips" :key="trip.id" class="border rounded p-2 mb-2">
+                <div class="d-flex justify-content-between gap-2">
+                  <strong>{{ trip.office.name }}</strong>
+                  <span class="badge" :class="trip.status === 'completed' ? 'text-bg-secondary' : 'text-bg-success'">{{ tripStatusText(trip.status) }}</span>
+                </div>
+                <div class="small">Маршрут: ≈ {{ trip.distance_km }} км, {{ trip.estimated_minutes }} мин. · свободно {{ freeSeatsText(trip) }}</div>
+                <div class="small">Выезд: {{ formatDate(trip.departure_time) }}</div>
+                <div class="small" v-if="approvedRequests(trip).length">Пассажиры: {{ approvedRequests(trip).map(r => r.passenger.full_name).join(', ') }}</div>
+                <div class="small" v-if="approvedRequests(trip).length">Ожидаемый бонус после завершения: {{ bonusSummary(bonusDetailsForTrip(trip)) }}</div>
+                <div class="d-flex flex-wrap gap-2 mt-2">
+                  <button class="btn btn-sm btn-outline-secondary" @click="showTripRoute(trip)">Текущий маршрут</button>
+                  <button v-if="trip.status !== 'completed'" class="btn btn-sm btn-outline-primary" @click="startTripSimulation(trip)">Запустить движение</button>
+                  <button v-if="trip.status === 'started'" class="btn btn-sm btn-success" @click="completeTrip(trip.id)">Завершить поездку</button>
+                  <button v-if="trip.status === 'open'" class="btn btn-sm btn-outline-danger" @click="closeTrip(trip.id)">Закрыть поездку</button>
+                </div>
+                <div v-if="trip.requests.length" class="mt-2">
+                  <div class="small fw-bold">Заявки</div>
+                  <div v-for="req in sortedRequestsForTrip(trip)" :key="req.id" class="small border rounded p-2 mb-1">
+                    <div><strong>{{ req.passenger.full_name }}</strong> — <span :class="requestStatusTextClass(req.status)">{{ requestButtonText(req.status) }}</span></div>
+                    <div>{{ req.pickup_address }} · +{{ req.extra_minutes }} мин. · после принятия: ≈ {{ req.route_distance_km }} км, {{ req.route_estimated_minutes }} мин.</div>
+                    <div v-if="req.status === 'pending'"><strong>Итоговый бонус с этим пассажиром:</strong> {{ bonusSummary(bonusDetailsWithRequest(trip, req)) }}</div>
+                    <div class="d-flex flex-wrap gap-2 mt-1">
+                      <button class="btn btn-sm btn-outline-secondary" @click="showDriverRequestRoute(trip, req)">Маршрут с заявкой</button>
+                      <button v-if="req.status === 'pending'" class="btn btn-sm btn-success" @click="decideRequest(req.id, 'approved')" :disabled="trip.available_seats <= 0">Принять</button>
+                      <button v-if="req.status === 'pending'" class="btn btn-sm btn-outline-danger" @click="decideRequest(req.id, 'declined')">Отклонить</button>
+                    </div>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <section v-if="role === 'driver' && tab==='driver'">
+            <div v-if="historyDriverTrips.length === 0" class="alert alert-light border">Завершённых поездок пока нет.</div>
+            <article v-for="trip in historyDriverTrips" :key="trip.id" class="card shadow-sm mb-3">
+              <div class="card-body">
+                <div class="d-flex justify-content-between gap-2">
+                  <h3 class="h6">{{ trip.office.name }}</h3>
+                  <span class="badge" :class="trip.status === 'open' ? 'text-bg-success' : 'text-bg-secondary'">{{ tripStatusText(trip.status) }}</span>
+                </div>
+                <p class="mb-1">{{ trip.origin_address }} → {{ trip.office.address }}</p>
+                <p class="mb-1"><strong>Текущий маршрут:</strong> ≈ {{ trip.distance_km }} км, {{ trip.estimated_minutes }} мин.</p>
+                <p class="mb-1">{{ formatDate(trip.departure_time) }} · пассажиров {{ occupancyText(trip) }} · начислено бонусов: {{ trip.bonus_points_awarded || 0 }}</p>
+                <p class="mb-1"><strong>Доехали:</strong> примерно в {{ arrivalTimeForTrip(trip) }}</p>
+                <p v-if="approvedRequests(trip).length" class="mb-1"><strong>Пассажиры:</strong> {{ approvedRequests(trip).map(r => r.passenger.full_name).join(', ') }}</p>
+                <p v-if="approvedRequests(trip).length" class="mb-2 small text-muted">Формула бонусов: {{ bonusFormulaText() }}. Итого: {{ bonusSummary(bonusDetailsForTrip(trip)) }}</p>
+                <div class="d-flex flex-wrap gap-2 mb-2">
+                  <button class="btn btn-sm btn-outline-secondary" @click="showTripRoute(trip)">Показать маршрут</button>
+                  <button class="btn btn-sm btn-outline-primary" @click="startTripSimulation(trip)">Запустить движение</button>
+                  <button v-if="trip.status==='open'" class="btn btn-sm btn-outline-danger" @click="closeTrip(trip.id)">Закрыть поездку</button>
+                </div>
+                <h4 class="h6 mt-2">Пассажиры</h4>
+                <div v-if="approvedRequests(trip).length === 0" class="small text-muted">Пассажиров не было.</div>
+                <div v-for="req in approvedRequests(trip)" :key="req.id" class="border rounded p-2 mb-2">
+                  <div><strong>{{ req.passenger.full_name }}</strong></div>
+                  <div class="small text-muted">{{ req.pickup_address }} · доп. время +{{ req.extra_minutes }} мин. · подача {{ req.pickup_eta_minutes || '—' }} мин.</div>
+                  <div class="small text-muted">Забран примерно в {{ pickupTimeForTrip(trip, req) }}</div>
+                </div>
+              </div>
+            </article>
+          </section>
+
+          <section v-if="role === 'passenger' && tab==='passenger'">
+            <button class="btn btn-outline-primary mb-3" @click="loadMyRequests">Обновить</button>
+            <div v-if="passengerTripHistory.length === 0" class="alert alert-light border">История пока пустая.</div>
+            <article v-for="req in passengerTripHistory" :key="req.id" class="card shadow-sm mb-3">
+              <div class="card-body">
+                <div class="d-flex justify-content-between gap-2">
+                  <h3 class="h6">{{ req.trip.office.name }}</h3>
+                  <span class="badge" :class="passengerRequestBadgeClass(req)">{{ passengerRequestText(req) }}</span>
+                </div>
+                <p class="mb-1"><strong>Водитель:</strong> {{ req.trip.driver.full_name }}</p>
+                <p class="mb-1"><strong>Посадка:</strong> {{ req.pickup_address }}</p>
+                <p class="mb-1"><strong>Выезд:</strong> {{ formatDate(req.trip.departure_time) }}</p>
+                <p class="mb-1"><strong>Маршрут:</strong> ≈ {{ req.trip.distance_km }} км, {{ req.trip.estimated_minutes }} мин.</p>
+                <p class="mb-1"><strong>Пассажиров:</strong> {{ occupancyText(req.trip) }}</p>
+                <p class="mb-1" v-if="req.pickup_eta_minutes"><strong>Водитель забрал:</strong> примерно в {{ pickupFactText(req) }}</p>
+                <p class="mb-2"><strong>Доехали:</strong> примерно в {{ arrivalFactText(req) }}</p>
+                <div class="d-flex flex-wrap gap-2">
+                  <button class="btn btn-sm btn-outline-secondary" @click="showPassengerRequestRoute(req)">Показать маршрут</button>
+                  <button v-if="canCancelRequest(req)" class="btn btn-sm btn-outline-danger" @click="cancelRideRequest(req.id)">Отменить заявку</button>
+                  <button v-if="req.status === 'approved' && req.trip.status === 'completed'" class="btn btn-sm btn-outline-primary" @click="startTripSimulation(req.trip)">Повторить поездку</button>
+                </div>
+              </div>
+            </article>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+  <script src="/static/app.js?v=final"></script>
+</body>
+</html>
